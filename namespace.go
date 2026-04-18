@@ -1,5 +1,10 @@
 package main
 
+/**
+ * This file implements the namespace isolation for a container. It runs the bash in an isolated environment. Remember namespace isolation only works for in-memory files which means the container can still directly access the hosts filesystem and actual files stored on the disk.
+ * For implementing resource isolation such as CPU, Disk, etc we need to use cgroups.
+ */
+
 import (
 	"fmt"
 	"os"
@@ -24,6 +29,7 @@ func RunNameSpace() {
 func StartParentNameSpace() {
 
 	// In linux /proc/self/exe points to current running binary which prevents spoofing via CLI.
+	// Here we are mentioning child as arg so as to allow us to recognize child process. It is purely syntactical and you can replace it with anything to detect if process is child.
 	cmd := exec.Command("/proc/self/exe", "child", "/bin/sh")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID | syscall.CLONE_NEWNS,
@@ -31,6 +37,7 @@ func StartParentNameSpace() {
 		Setsid:     true,
 	}
 
+	// We map the host pipelines to allow us to see output.
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -80,7 +87,7 @@ func StartNameSpaceChild() {
 			fmt.Printf("Failed to run the binary in child namespace: %v\n", err)
 			os.Exit(1)
 		}
-
+		return
 	}
 
 }
