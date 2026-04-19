@@ -1,14 +1,16 @@
 package main
 
 import (
-	"os"
+	"container-emulation/container"
+	"flag"
 	"strings"
 )
 
 func main() {
-	args := os.Args
-	if len(args) > 1 && strings.EqualFold("full", args[1]) {
-		// Run the cgroup version
+	mode := flag.String("mode", "", "Set the default execution mode. container runs full container while empty will run only namespace")
+	flag.Parse()
+	if strings.EqualFold(*mode, "container") {
+		container.Run()
 
 		return
 	}
