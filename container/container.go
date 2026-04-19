@@ -33,12 +33,16 @@ func Run() {
 	}
 	AddCgroup(cmd.Process.Pid)
 	err = cmd.Wait()
-
+	defer CleanupCgroup()
 	if err != nil {
 		fmt.Printf("Failed to wait for the container: %v\n", err)
 		os.Exit(1)
 	}
 
+}
+
+func CleanupCgroup() {
+	os.Remove("/sys/fs/cgroup/mycontainer")
 }
 
 func AddCgroup(pid int) {
@@ -57,15 +61,24 @@ func AddCgroup(pid int) {
 		os.Exit(1)
 	}
 
+	// Write the process id to our cgroup.
 	err = os.WriteFile("/sys/fs/cgroup/mycontainer/cgroup.procs", []byte(strconv.Itoa(pid)), 0755)
 	if err != nil {
 		fmt.Printf("Failed to setup the cgroup for container: %v\n", err)
 		os.Exit(1)
 	}
 
-	err = os.WriteFile("/sys/fs/cgroup/mycontainer/memory.swap.max", []byte("0"), 0755)
+	// We set the swap to 10MB for now to ensure limts are working.
+	err = os.WriteFile("/sys/fs/cgroup/mycontainer/memory.swap.max", []byte(strconv.Itoa(10*1024*1024)), 0755)
 	if err != nil {
 		fmt.Printf("Failed to set the swap for container: %v\n", err)
+		os.Exit(1)
+	}
+
+	// We set the max allowed processes that can be created by child to 1000.
+	err = os.WriteFile("/sys/fs/cgroup/mycontainer/pids.max", []byte("1000"), 0755)
+	if err != nil {
+		fmt.Printf("Failed to set th max process allowed for the container : %v\n", err)
 		os.Exit(1)
 	}
 
@@ -93,7 +106,6 @@ func StartParentNameSpace() *exec.Cmd {
 func StartNameSpaceChild() {
 	args := os.Args
 
-	fmt.Println("Child done")
 	err := syscall.Sethostname([]byte("custom-host"))
 	if err != nil {
 		fmt.Println("Failed to change the host name of child namespace")
