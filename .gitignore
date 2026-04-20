@@ -1,3 +1,4 @@
 *.bin
 *.exe
 mycontainer
+rootfs
