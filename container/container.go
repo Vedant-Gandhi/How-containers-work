@@ -101,7 +101,7 @@ func SetupChRoot() {
 
 	err := syscall.Chroot(rootfs)
 	if err != nil {
-		fmt.Printf("Failed to setup alpine for the container: %v\n", err)
+		fmt.Printf("Failed to setup environment for the container: %v\n", err)
 		os.Exit(1)
 	}
 
