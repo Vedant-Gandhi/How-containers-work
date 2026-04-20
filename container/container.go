@@ -7,33 +7,42 @@ package container
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 )
 
-func Run() {
+func Run(name string) {
 	args := os.Args
 
-	// The current process is for the child.
+	if strings.EqualFold("", name) {
+		name = strconv.Itoa(rand.Int())
+	}
+
+	// Confirm if the current process is for child if there is a child arg.
 	for _, arg := range args {
 		if strings.EqualFold(arg, "child") {
-			StartNameSpaceChild()
+			StartNameSpaceChild(name)
 			return
 		}
 	}
 
-	cmd := StartParentNameSpace()
+	cmd := StartParentNameSpace(name)
 	err := cmd.Start()
 	if err != nil {
 		fmt.Printf("Failed to start the container: %v\n", err)
 		os.Exit(1)
 	}
-	AddCgroup(cmd.Process.Pid)
+
+	AddCgroup(cmd.Process.Pid, name)
+	defer CleanupCgroup(name)
+
 	err = cmd.Wait()
-	defer CleanupCgroup()
+
 	if err != nil {
 		fmt.Printf("Failed to wait for the container: %v\n", err)
 		os.Exit(1)
@@ -41,42 +50,42 @@ func Run() {
 
 }
 
-func CleanupCgroup() {
-	os.Remove("/sys/fs/cgroup/mycontainer")
+func CleanupCgroup(name string) {
+	os.Remove(fmt.Sprintf("/sys/fs/cgroup/%s", name))
 }
 
-func AddCgroup(pid int) {
+func AddCgroup(pid int, name string) {
 
 	// Add permission to allow read and write.
-	err := os.Mkdir("/sys/fs/cgroup/mycontainer", 0755)
+	err := os.Mkdir(fmt.Sprintf("/sys/fs/cgroup/%s", name), 0755)
 	if err != nil && !os.IsExist(err) {
 		fmt.Printf("Failed to setup permissions for the container: %v\n", err)
 		os.Exit(1)
 	}
 
 	// We set limit for now to 50MB for now.
-	err = os.WriteFile("/sys/fs/cgroup/mycontainer/memory.max", []byte(strconv.Itoa(50*1024*1024)), 0755)
+	err = os.WriteFile(fmt.Sprintf("/sys/fs/cgroup/%s/memory.max", name), []byte(strconv.Itoa(50*1024*1024)), 0755)
 	if err != nil {
 		fmt.Printf("Failed to setup memory limit for the container: %v\n", err)
 		os.Exit(1)
 	}
 
 	// Write the process id to our cgroup.
-	err = os.WriteFile("/sys/fs/cgroup/mycontainer/cgroup.procs", []byte(strconv.Itoa(pid)), 0755)
+	err = os.WriteFile(fmt.Sprintf("/sys/fs/cgroup/%s/cgroup.procs", name), []byte(strconv.Itoa(pid)), 0755)
 	if err != nil {
 		fmt.Printf("Failed to setup the cgroup for container: %v\n", err)
 		os.Exit(1)
 	}
 
 	// We set the swap to 10MB for now to ensure limts are working.
-	err = os.WriteFile("/sys/fs/cgroup/mycontainer/memory.swap.max", []byte(strconv.Itoa(10*1024*1024)), 0755)
+	err = os.WriteFile(fmt.Sprintf("/sys/fs/cgroup/%s/memory.swap.max", name), []byte(strconv.Itoa(10*1024*1024)), 0755)
 	if err != nil {
 		fmt.Printf("Failed to set the swap for container: %v\n", err)
 		os.Exit(1)
 	}
 
 	// We set the max allowed processes that can be created by child to 1000.
-	err = os.WriteFile("/sys/fs/cgroup/mycontainer/pids.max", []byte("1000"), 0755)
+	err = os.WriteFile(fmt.Sprintf("/sys/fs/cgroup/%s/pids.max", name), []byte("1000"), 0755)
 	if err != nil {
 		fmt.Printf("Failed to set th max process allowed for the container : %v\n", err)
 		os.Exit(1)
@@ -84,11 +93,31 @@ func AddCgroup(pid int) {
 
 }
 
-func StartParentNameSpace() *exec.Cmd {
+func SetupChRoot() {
+	ex, _ := os.Executable()
+
+	// We get the path of executable and assume the rootfs is store there as well according to the script :).
+	rootfs := filepath.Join(filepath.Dir(ex), "rootfs")
+
+	err := syscall.Chroot(rootfs)
+	if err != nil {
+		fmt.Printf("Failed to setup alpine for the container: %v\n", err)
+		os.Exit(1)
+	}
+
+	// We need to reset the root dir to root else it points to the working directory before we set the new root for current process.
+	err = os.Chdir("/")
+	if err != nil {
+		fmt.Printf("Failed to change directory to root: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func StartParentNameSpace(name string) *exec.Cmd {
 
 	// In linux /proc/self/exe points to current running binary which prevents spoofing via CLI.
 	// Here we are mentioning child as arg so as to allow us to recognize child process. It is purely syntactical and you can replace it with anything to detect if process is child.
-	cmd := exec.Command("/proc/self/exe", "--mode=container", "child", "/bin/sh")
+	cmd := exec.Command("/proc/self/exe", "--mode=container", fmt.Sprintf("--name=%s", name), "child", "/bin/sh")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID | syscall.CLONE_NEWNS,
 		Pdeathsig:  syscall.SIGTERM,
@@ -103,10 +132,10 @@ func StartParentNameSpace() *exec.Cmd {
 	return cmd
 }
 
-func StartNameSpaceChild() {
+func StartNameSpaceChild(name string) {
 	args := os.Args
 
-	err := syscall.Sethostname([]byte("custom-host"))
+	err := syscall.Sethostname([]byte(name))
 	if err != nil {
 		fmt.Println("Failed to change the host name of child namespace")
 		os.Exit(1)
@@ -126,7 +155,9 @@ func StartNameSpaceChild() {
 		os.Exit(1)
 	}
 
-	// We add hardening just like Docker do.
+	SetupChRoot()
+
+	// We still need to mount the /proc because its a virtual file system and commands like ps use it.
 	err = syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
 	if err != nil {
 		fmt.Printf("Failed to mount the /proc: %v", err)

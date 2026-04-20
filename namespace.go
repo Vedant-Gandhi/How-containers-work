@@ -53,7 +53,6 @@ func StartParentNameSpace() {
 func StartNameSpaceChild() {
 	args := os.Args
 
-	fmt.Println("Child done")
 	err := syscall.Sethostname([]byte("custom-host"))
 	if err != nil {
 		fmt.Println("Failed to change the host name of child namespace")
